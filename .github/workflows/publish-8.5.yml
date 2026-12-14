@@ -1,0 +1,64 @@
+name: base-image-8.5
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'Dockerfile'
+      - 'opcache.ini'
+      - '.github/workflows/publish-8.5.yml'
+  workflow_dispatch:
+
+env:
+  IMAGE: ghcr.io/ikolossov/php-hyper-base-image
+  # Replaces the FROM of the shared Dockerfile. Pinned: the floating php8.5-alpine ships a dev build of Swoole.
+  BASE: phpswoole/swoole:php8.4-alpine=docker-image://phpswoole/swoole:6.3.1-php8.5-alpine
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # If FROM in the Dockerfile changes, BASE silently stops matching and 8.5 tags would get another PHP.
+      - name: Check that BASE matches the Dockerfile
+        run: grep -q "^FROM ${BASE%%=*} AS runtime$" Dockerfile
+
+      - name: Build runtime
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          build-contexts: ${{ env.BASE }}
+          target: runtime
+          push: true
+          provenance: false
+          tags: |
+            ${{ env.IMAGE }}:8.5
+            ${{ env.IMAGE }}:8.5-${{ github.sha }}
+          cache-from: type=gha,scope=base-runtime-8.5
+          cache-to: type=gha,scope=base-runtime-8.5,mode=max
+
+      - name: Build builder
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          build-contexts: ${{ env.BASE }}
+          target: builder
+          push: true
+          provenance: false
+          tags: |
+            ${{ env.IMAGE }}:builder-8.5
+            ${{ env.IMAGE }}:builder-8.5-${{ github.sha }}
+          cache-from: |
+            type=gha,scope=base-runtime-8.5
+            type=gha,scope=base-builder-8.5
+          cache-to: type=gha,scope=base-builder-8.5,mode=max
